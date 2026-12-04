@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "game/replay_theater.h"
 
 #include "base/log.h"

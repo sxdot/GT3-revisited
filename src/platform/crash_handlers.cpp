@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "platform/crash_handlers.h"
 
 #include "base/log_file.h"

@@ -4,6 +4,7 @@
 // the effect-send flag go through the reverb (R2 toggles the game's studio C
 // setting; L2 switches Gaussian/cubic interpolation).
 
+#include <cstdlib>
 #include "app/app.h"
 #include "app/screen_registry.h"
 #include "audio/engine_sound.h"

@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "vfs/vfs.h"
 #include "formats/pcsx2_textures.h"
 

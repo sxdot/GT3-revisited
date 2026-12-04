@@ -21,6 +21,7 @@
 // Pointer input is Quick race's (the online lobby's): "<" ">" step a value, a row chooses on a
 // second tap (hover focuses it first), the footer's actions are buttons.
 
+#include <cstdlib>
 #include "app/app.h"
 #include "app/gt_mode_titles.h"
 #include "app/online_pickers.h"

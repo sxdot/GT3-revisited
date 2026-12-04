@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GT3 Revisited (web)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #log { position: fixed; left: 8px; bottom: 8px; color: #ccc; font: 12px monospace; white-space: pre; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="log">Loading GT3R…</div>
+<script>
+  // ?mute=1: no sound (testing). The audio context is kept suspended.
+  if (new URLSearchParams(location.search).get('mute')) {
+    const AC = window.AudioContext;
+    window.AudioContext = window.webkitAudioContext = class extends AC {
+      constructor(...a) { super(...a); this.suspend(); }
+      resume() { return Promise.resolve(); }
+    };
+  }
+  const log = document.getElementById('log');
+  var Module = {
+    canvas: document.getElementById('canvas'),
+    // The disc as a URL: base/web_file.cpp reads it from the local server with Range requests.
+    // Extra command-line options for testing: ?args=--msaa%201 (space-separated).
+    // ?gldebug=1: log every WebGL error GT3R's renderer hits, and where.
+    arguments: [location.origin + '/disc.iso', '--gles-driver',
+                ...(new URLSearchParams(location.search).get('gldebug') ? ['--env', 'GT3R_GPU_DEBUG=1'] : []),
+                ...(new URLSearchParams(location.search).get('args') || '').split(' ').filter(Boolean)],
+    print: t => console.log(t),
+    printErr: t => console.warn(t),
+    setStatus: t => { log.textContent = t; },
+    preRun: [() => {
+      // Saves and config (SDL's user data folder, /libsdl) live in the browser's IndexedDB.
+      const home = '/libsdl';
+      FS.mkdirTree(home);
+      FS.mount(IDBFS, {}, home);
+      addRunDependency('idbfs');
+      FS.syncfs(true, () => removeRunDependency('idbfs'));
+      setInterval(() => FS.syncfs(false, () => {}), 5000);
+    }],
+    onRuntimeInitialized: () => { log.textContent = ''; },
+  };
+  if (!crossOriginIsolated) log.textContent = 'Not cross-origin isolated: start the page with web/serve.py';
+</script>
+<script src="gt3r.js"></script>
+</body>
+</html>

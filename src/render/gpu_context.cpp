@@ -540,6 +540,11 @@ void GpuContext::warm_pipelines() {
     stop_warming();
     warm_ = true;
     warm_stop_ = false;
+#if defined(__EMSCRIPTEN__)
+    // WebGL contexts live on the browser's main thread only: a warm-up thread's GL calls would fail.
+    // Pipelines are built on first use instead.
+    return;
+#endif
     std::vector<PipelineKey> keys = warm_keys();
     // The ghost car's passes in half of each pixel's samples (DrawItem::half_samples; without MSAA it draws by the
     // dither, in the keys above): the opaque body, its blended passes with and without depth writes (glass, lamps,

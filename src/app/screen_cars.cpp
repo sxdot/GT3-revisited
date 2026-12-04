@@ -1,6 +1,7 @@
 // Car viewer: every car listed in cars/.list, decoded from cars/day/<id>
 // (body LOD 0 + wheels) and shown in the shared 3D model viewer.
 
+#include <cstdlib>
 #include "sim/car_spec.h"
 #include "app/app.h"
 #include "app/screen_model_viewer.h"

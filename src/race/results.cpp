@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "race/results.h"
 
 #include "base/ee_float.h"

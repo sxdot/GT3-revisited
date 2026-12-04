@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "game/gt_setting.h"
 
 #include "game/concept_game.h"

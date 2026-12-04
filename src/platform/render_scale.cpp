@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "platform/render_scale.h"
 
 #include <SDL3/SDL_platform_defines.h>

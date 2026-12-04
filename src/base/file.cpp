@@ -21,7 +21,20 @@ bool in_tree(const std::string&) { return false; }
 
 } // namespace
 
+#if defined(__EMSCRIPTEN__)
+double web_file_size(const std::string& url); // base/web_file.cpp
+#endif
+
 std::unique_ptr<File> File::open(const std::string& path) {
+#if defined(__EMSCRIPTEN__)
+    if (path.find("://") != std::string::npos) {
+        const double sz = web_file_size(path);
+        if (sz < 0) return nullptr;
+        auto f = std::unique_ptr<File>(new File(nullptr, path, static_cast<u64>(sz)));
+        f->web_ = true;
+        return f;
+    }
+#endif
     SDL_IOStream* io = nullptr;
 #if defined(SDL_PLATFORM_ANDROID)
     if (in_tree(path)) {
@@ -50,6 +63,9 @@ File::~File() {
 void File::read_at(u64 offset, void* out, size_t len) {
     if (offset > size_ || size_ - offset < len) throw FormatError("read past end of " + path_);
     std::lock_guard lock(mutex_);
+#if defined(__EMSCRIPTEN__)
+    if (web_) return web_read(offset, static_cast<u8*>(out), len);
+#endif
     if (SDL_SeekIO(io_, static_cast<Sint64>(offset), SDL_IO_SEEK_SET) < 0)
         throw FormatError("seek failed in " + path_);
     size_t got = 0;

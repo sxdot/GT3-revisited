@@ -31,6 +31,18 @@ public:
 private:
     File(SDL_IOStream* io, std::string path, u64 size);
     SDL_IOStream* io_;
+#if defined(__EMSCRIPTEN__)
+    // Web build: a disc given as a URL is read with HTTP Range requests (base/web_file.cpp).
+    bool web_ = false;
+    void web_read(u64 offset, u8* out, size_t len);
+    struct WebBlock {
+        u64 index = ~u64(0);
+        u64 last_use = 0;
+        std::vector<u8> data;
+    };
+    std::vector<WebBlock> web_blocks_; // small LRU cache of 1 MiB blocks
+    u64 web_clock_ = 0;
+#endif
     std::string path_;
     u64 size_;
     std::mutex mutex_;

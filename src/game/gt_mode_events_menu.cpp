@@ -16,6 +16,7 @@
 // picture, and the strip icon (the picture when the event has none); without a picture the
 // event's title is drawn in the menu font.
 
+#include <cstdlib>
 #include "game/gt_mode_mods.h"
 
 #include "base/log.h"
