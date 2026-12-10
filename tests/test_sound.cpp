@@ -217,9 +217,56 @@ TEST(sound_mixer_volume_at_once_and_spare_voices) {
     const VoiceId s0 = m.key_on_spare(0, p), s1 = m.key_on_spare(1, p);
     CHECK(s0.valid() && s1.valid() && m.playing(s0) && m.playing(s1));
     CHECK(!m.key_on_spare(2, p).valid());
-    CHECK(m.active_voices() == VoiceMixer::kAllVoices);
+    CHECK(m.active_voices() == VoiceMixer::kVoices + VoiceMixer::kSpareVoices);
     const VoiceId again = m.key_on_spare(0, p); // cuts what spare 0 played
     CHECK(again.valid() && !m.playing(s0) && m.playing(again));
+}
+
+TEST(sound_mixer_voice_limit) {
+    Bytes loop;
+    put_frame(loop, 1, 0x06);
+    put_frame(loop, 1, 0x03);
+    VoiceParams p;
+    p.data = std::make_shared<const Bytes>(loop);
+    VoiceMixer m;
+    CHECK(m.voice_limit() == VoiceMixer::kVoices);
+    m.set_voice_limit(1000); // clamped
+    CHECK(m.voice_limit() == VoiceMixer::kMaxVoices);
+    for (int i = 0; i < VoiceMixer::kMaxVoices; ++i) CHECK(m.key_on(p).valid());
+    CHECK(m.active_voices() == VoiceMixer::kMaxVoices);
+    CHECK(m.key_on(p).valid()); // steals; the spares stay free
+    CHECK(m.active_voices() == VoiceMixer::kMaxVoices);
+    CHECK(m.key_on_spare(1, p).valid());
+    CHECK(m.active_voices() == VoiceMixer::kMaxVoices + 1);
+    m.set_voice_limit(0);
+    CHECK(m.voice_limit() == VoiceMixer::kVoices);
+}
+
+TEST(sound_mixer_interpolation_modes_keep_level) {
+    // A constant looping sample played off-pitch: every filter passes DC at full level.
+    Bytes loop;
+    put_frame(loop, 1, 0x06);
+    put_frame(loop, 1, 0x03);
+    VoiceParams p;
+    p.data = std::make_shared<const Bytes>(loop);
+    p.pitch = 0x0C37;
+    p.vol_r = 0;
+    int level[3] = {};
+    const VoiceMixer::Interpolation modes[3] = {VoiceMixer::Interpolation::Gaussian, VoiceMixer::Interpolation::Cubic,
+                                                VoiceMixer::Interpolation::Sinc};
+    for (int k = 0; k < 3; ++k) {
+        VoiceMixer m;
+        m.set_master_volume(1.0f);
+        m.set_interpolation(modes[k]);
+        m.key_on(p);
+        std::vector<s16> out(2 * 2000);
+        m.mix(out.data(), 2000);
+        level[k] = out[2 * 1999];
+        CHECK(out[2 * 1999 + 1] == 0);
+    }
+    CHECK(level[0] != 0);
+    CHECK(std::abs(level[1] - level[0]) <= std::abs(level[0]) / 50 + 2);
+    CHECK(std::abs(level[2] - level[0]) <= std::abs(level[0]) / 50 + 2);
 }
 
 TEST(sound_mixer_pitch) {

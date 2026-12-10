@@ -1105,6 +1105,31 @@ private:
                    a->config().set("audio", "surround_cue", v ? "on" : "off");
                    a->save_config();
                });
+        {
+            const int idx = int(au.voices().interpolation());
+            choice("Sample interpolation",
+                   "How the game's sound samples are smoothed. PS2 (Gaussian) is the console's own soft sound; "
+                   "Cubic and Sinc are clearer, with crisper engines and effects.",
+                   {"PS2 (Gaussian)", "Cubic", "Sinc"}, idx, [a](int i) {
+                       static const char* names[] = {"gaussian", "cubic", "sinc"};
+                       a->audio().voices().set_interpolation(VoiceMixer::Interpolation(i));
+                       a->config().set("audio", "interpolation", names[i]);
+                       a->save_config();
+                   });
+            static const int limits[] = {VoiceMixer::kVoices, 64, 96, VoiceMixer::kMaxVoices};
+            const int lim = au.voices().voice_limit();
+            int li = 0;
+            for (int k = 0; k < 4; ++k)
+                if (limits[k] <= lim) li = k;
+            choice("Sound voices",
+                   "How many sounds can play at once. 46 is the PS2's limit: in a full field, quieter sounds are cut "
+                   "to make room. More voices keep them, at a little more CPU.",
+                   {"46 (PS2)", "64", "96", "128"}, li, [a](int i) {
+                       a->audio().voices().set_voice_limit(limits[i]);
+                       a->config().set("audio", "voices", std::to_string(limits[i]));
+                       a->save_config();
+                   });
+        }
         if (!au.ok()) info("Audio device", "Not available", "No audio output device was found.");
         // Ours ([music] next_race; race/race_audio.h RaceMusic::set_first_song).
         const bool same = race::same_song_next_race(app.config().get("music", "next_race").value_or(""));

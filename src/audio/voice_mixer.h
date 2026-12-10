@@ -11,7 +11,8 @@
 //   ADSR1/ADSR2 envelope words
 //   reverb  effect send (VMIXEL/VMIXER), from INST region flags bit 0
 // and are mixed to 48 kHz stereo s16 with the SPU2's 4-point Gaussian
-// interpolation, hardware envelope timing and the reverb unit.
+// interpolation (or, as the player chooses, cubic or 8-tap windowed-sinc),
+// hardware envelope timing and the reverb unit.
 //
 // Thread safety: every public method may be called from any thread. The
 // game thread issues key-on/off and parameter changes; the audio thread
@@ -66,11 +67,14 @@ class VoiceMixer {
 public:
     // The SPU2 has 2 cores x 24 voices; the game's allocator hands out only
     // the first 46 (what the last two are kept for is not known). key_on takes
-    // one of those 46; the last two (kSpareVoices) are keyed only by
+    // one of the first voice_limit() voices: kVoices (46) as on the SPU2, or up
+    // to kMaxVoices when the player raises the limit (set_voice_limit). The two
+    // spares (kSpareVoices) sit after all of them and are keyed only by
     // key_on_spare, for an app that keeps two voices of its own (a stream).
     static constexpr int kVoices = 46;
+    static constexpr int kMaxVoices = 128;
     static constexpr int kSpareVoices = 2;
-    static constexpr int kAllVoices = kVoices + kSpareVoices;
+    static constexpr int kAllVoices = kMaxVoices + kSpareVoices;
     static constexpr u32 kRate = 48000;
     // Output trim of the mix (headroom: full-level voices sum past 0 dBFS as on the SPU2).
     // The game streams its music through SPU2 voices as well, so the music and the
@@ -78,7 +82,10 @@ public:
     // factor to keep that balance (sound §2.4).
     static constexpr float kOutputTrim = 0.5f;
 
-    enum class Interpolation : u8 { Gaussian, Cubic };
+    // Gaussian: the SPU2's own 4-point filter (soft highs, as on the console).
+    // Cubic: 4-point Catmull-Rom. Sinc: 8-tap Lanczos-windowed sinc, the
+    // clearest; one sample more latency than the others.
+    enum class Interpolation : u8 { Gaussian, Cubic, Sinc };
 
     VoiceMixer();
 
@@ -123,6 +130,11 @@ public:
     void set_interpolation(Interpolation i);
     Interpolation interpolation() const { return interp_; }
 
+    // How many voices key_on may use, kVoices..kMaxVoices (clamped). Lowering it
+    // lets voices above the new limit finish; key_on no longer picks them.
+    void set_voice_limit(int n);
+    int voice_limit() const { return voice_limit_.load(); }
+
     // Reverb: libsd effect mode (SpuReverb::Mode) and return volume EVOL
     // (0x7FFF = 1.0). Off by default; AudioEngine selects the game's
     // boot setting (studio C, 0x0FFF).
@@ -155,7 +167,7 @@ private:
         PsAdpcmDecoder dec;
         s16 block[28] = {};
         int block_pos = 28;
-        s32 hist[4] = {}; // oldest first, for interpolation
+        s32 hist[8] = {}; // oldest first, for interpolation
         u32 counter = 0;  // 12-bit fractional position
         u16 hw_pitch = 0x1000;
         s32 vol_l = 0, vol_r = 0;       // current (ramped)
@@ -178,7 +190,7 @@ private:
     // What a block renders with besides the voices, as it was when the block began.
     struct BlockParams {
         s32 master = 0;
-        bool gauss = true;
+        Interpolation interp = Interpolation::Gaussian;
         std::array<s32, 2> bus_gain{};
         bool ramp = true;
     };
@@ -204,6 +216,7 @@ private:
     float master_ = kOutputTrim;
     std::array<s32, 2> bus_gain_{1 << 16, 1 << 16}; // per VoiceBus, 16.16 fixed point
     Interpolation interp_ = Interpolation::Gaussian;
+    std::atomic<int> voice_limit_{kVoices};
     std::atomic<bool> surround_cue_{false};
     std::atomic<bool> volume_ramp_{true};
     SpuReverb reverb_;

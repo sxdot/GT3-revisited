@@ -1,6 +1,7 @@
 #include "audio/voice_mixer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace gt3r {
@@ -17,6 +18,31 @@ constexpr u8 kFlagEnd = 1, kFlagRepeat = 2, kFlagLoopStart = 4;
 // The SPU's 4-point Gaussian interpolation table (hardware constant, as
 // documented in "psx-spx"; the SPU2 uses the same filter). Indexed by bits
 // 4..11 of the pitch counter.
+// 8-tap Lanczos (a = 4) windowed-sinc weights for 256 fractional positions,
+// each row summing to 0x8000. Tap k weighs hist[k]; the output falls t of the
+// way from hist[3] to hist[4].
+const std::array<std::array<s16, 8>, 256>& sinc_table() {
+    static const auto table = [] {
+        std::array<std::array<s16, 8>, 256> t{};
+        constexpr double kPi = 3.14159265358979323846;
+        auto sinc = [&](double x) { return x == 0 ? 1.0 : std::sin(kPi * x) / (kPi * x); };
+        for (int ph = 0; ph < 256; ++ph) {
+            const double frac = ph / 256.0;
+            double w[8], sum = 0;
+            for (int k = 0; k < 8; ++k) {
+                const double x = (k - 3) - frac;
+                w[k] = std::abs(x) < 4 ? sinc(x) * sinc(x / 4) : 0;
+                sum += w[k];
+            }
+            int total = 0, centre = frac < 0.5 ? 3 : 4;
+            for (int k = 0; k < 8; ++k) total += t[ph][k] = s16(std::lround(w[k] / sum * 32768.0 * (32767.0 / 32768.0)));
+            t[ph][centre] = s16(t[ph][centre] + (32767 - total)); // rounding lands on the nearest tap
+        }
+        return t;
+    }();
+    return table;
+}
+
 constexpr s16 kGauss[512] = {
     -1, -1, -1, -1, -1, -1, -1, -1,
     -1, -1, -1, -1, -1, -1, -1, -1,
@@ -107,12 +133,13 @@ VoiceId VoiceMixer::key_on(const VoiceParams& p) {
     // voices whose priority value is >= the request's, preferring the
     // highest value, then the oldest.
     int pick = -1;
-    for (int i = 0; i < kVoices && pick < 0; ++i)
+    const int limit = voice_limit_.load();
+    for (int i = 0; i < limit && pick < 0; ++i)
         if (voices_[i].phase == Phase::Off) pick = i;
     if (pick < 0) {
         int best_prio = -1;
         u64 best_age = ~0ull;
-        for (int i = 0; i < kVoices; ++i) {
+        for (int i = 0; i < limit; ++i) {
             const Voice& v = voices_[i];
             if (v.priority < p.priority) continue;
             if (v.priority > best_prio || (v.priority == best_prio && v.age < best_age))
@@ -126,7 +153,7 @@ VoiceId VoiceMixer::key_on(const VoiceParams& p) {
 VoiceId VoiceMixer::key_on_spare(int spare, const VoiceParams& p) {
     if (spare < 0 || spare >= kSpareVoices || !p.data || p.start + PsAdpcmDecoder::kFrameBytes > p.data->size()) return {};
     std::lock_guard lock(mutex_);
-    return key_on_at(kVoices + spare, p);
+    return key_on_at(kMaxVoices + spare, p);
 }
 
 VoiceId VoiceMixer::key_on_at(int pick, const VoiceParams& p) {
@@ -275,6 +302,8 @@ void VoiceMixer::set_interpolation(Interpolation i) {
     std::lock_guard lock(mutex_);
     interp_ = i;
 }
+
+void VoiceMixer::set_voice_limit(int n) { voice_limit_ = std::clamp(n, kVoices, kMaxVoices); }
 
 void VoiceMixer::set_reverb(int mode, s16 depth_l, s16 depth_r) {
     std::lock_guard lock(mutex_);
@@ -426,7 +455,7 @@ void VoiceMixer::render_block(s16* out, size_t frames) {
         std::lock_guard lock(mutex_);
         block_ = voices_;
         p.master = s32(master_ * 4096.0f);
-        p.gauss = interp_ == Interpolation::Gaussian;
+        p.interp = interp_;
         p.bus_gain = bus_gain_;
         p.ramp = volume_ramp_;
         rendering_ = true;
@@ -441,7 +470,7 @@ void VoiceMixer::render_block(s16* out, size_t frames) {
 
 void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
     const s32 master = p.master;
-    const bool gauss = p.gauss;
+    const Interpolation interp = p.interp;
     const bool rev = reverb_.mode() != SpuReverb::Off;
     // Each bus sums its voices on its own and is scaled by its gain before the mix (a
     // gain of 1 leaves the sum unchanged), so the reverb return follows the gains too.
@@ -457,19 +486,24 @@ void VoiceMixer::render(s16* out, size_t frames, const BlockParams& p) {
             while (v.counter >= 0x1000 && !v.ended) {
                 v.counter -= 0x1000;
                 s32 s = next_sample(v);
-                v.hist[0] = v.hist[1];
-                v.hist[1] = v.hist[2];
-                v.hist[2] = v.hist[3];
-                v.hist[3] = s;
+                for (int k = 0; k < 7; ++k) v.hist[k] = v.hist[k + 1];
+                v.hist[7] = s;
             }
             if (v.ended) {
                 v.phase = Phase::Off;
                 v.data.reset();
                 continue;
             }
-            const s32 p0 = v.hist[0], p1 = v.hist[1], p2 = v.hist[2], p3 = v.hist[3];
+            // Gaussian and cubic read the newest four samples; sinc reads all eight.
+            const s32 p0 = v.hist[4], p1 = v.hist[5], p2 = v.hist[6], p3 = v.hist[7];
             s32 sample;
-            if (gauss) {
+            if (interp == Interpolation::Sinc) {
+                // Between hist[3] and hist[4], at the counter's top 8 fraction bits.
+                const s16* w = sinc_table()[(v.counter >> 4) & 0xFF].data();
+                s64 acc = 0;
+                for (int k = 0; k < 8; ++k) acc += s64(w[k]) * v.hist[k];
+                sample = s32(std::clamp<s64>(acc >> 15, -32768, 32767));
+            } else if (interp == Interpolation::Gaussian) {
                 // Four taps from the table, each product scaled down on its
                 // own as the hardware does.
                 const u32 i = (v.counter >> 4) & 0xFF;
