@@ -11,7 +11,7 @@
 //   ADSR1/ADSR2 envelope words
 //   reverb  effect send (VMIXEL/VMIXER), from INST region flags bit 0
 // and are mixed to 48 kHz stereo s16 with the SPU2's 4-point Gaussian
-// interpolation (or, as the player chooses, cubic or 8-tap windowed-sinc),
+// interpolation (or, as the player chooses, cubic or 16-tap windowed-sinc),
 // hardware envelope timing and the reverb unit.
 //
 // Thread safety: every public method may be called from any thread. The
@@ -72,7 +72,7 @@ public:
     // spares (kSpareVoices) sit after all of them and are keyed only by
     // key_on_spare, for an app that keeps two voices of its own (a stream).
     static constexpr int kVoices = 46;
-    static constexpr int kMaxVoices = 128;
+    static constexpr int kMaxVoices = 256;
     static constexpr int kSpareVoices = 2;
     static constexpr int kAllVoices = kMaxVoices + kSpareVoices;
     static constexpr u32 kRate = 48000;
@@ -83,8 +83,10 @@ public:
     static constexpr float kOutputTrim = 0.5f;
 
     // Gaussian: the SPU2's own 4-point filter (soft highs, as on the console).
-    // Cubic: 4-point Catmull-Rom. Sinc: 8-tap Lanczos-windowed sinc, the
-    // clearest; one sample more latency than the others.
+    // Cubic: 4-point Catmull-Rom, about as cheap. Sinc: 16-tap Kaiser-windowed
+    // sinc whose cutoff follows the voice's pitch (four bands), so samples
+    // played above their recorded rate (high revs, Doppler) do not alias; about
+    // four times Gaussian's work per sounding voice, and 0.1 ms more latency.
     enum class Interpolation : u8 { Gaussian, Cubic, Sinc };
 
     VoiceMixer();
@@ -110,6 +112,8 @@ public:
     bool playing(VoiceId v) const;
     bool releasing(VoiceId v) const;
     int active_voices() const;
+    // Sounding voices key_on hands out (the spares not counted): what voice_limit() limits.
+    int keyed_voices() const;
     // Envelope level 0..1 (0 when not playing), for meters.
     float envelope(VoiceId v) const;
 
@@ -130,8 +134,11 @@ public:
     void set_interpolation(Interpolation i);
     Interpolation interpolation() const { return interp_; }
 
-    // How many voices key_on may use, kVoices..kMaxVoices (clamped). Lowering it
-    // lets voices above the new limit finish; key_on no longer picks them.
+    // How many voices key_on lets sound at once (the spares not counted),
+    // kVoices..kMaxVoices (clamped). Any free voice may take a key-on while
+    // fewer than the limit sound; at the limit key_on steals. Lowering it lets
+    // what sounds finish; key-ons steal until fewer than the limit sound.
+    // Only sounding voices cost mixing time, whatever the limit.
     void set_voice_limit(int n);
     int voice_limit() const { return voice_limit_.load(); }
 
@@ -167,7 +174,10 @@ private:
         PsAdpcmDecoder dec;
         s16 block[28] = {};
         int block_pos = 28;
-        s32 hist[8] = {}; // oldest first, for interpolation
+        // The last 16 decoded samples, each written twice (at pos and pos + 16)
+        // so the window hist[pos + 1 .. pos + 16] is contiguous, oldest first.
+        s32 hist[32] = {};
+        u8 hist_pos = 0;
         u32 counter = 0;  // 12-bit fractional position
         u16 hw_pitch = 0x1000;
         s32 vol_l = 0, vol_r = 0;       // current (ramped)
@@ -209,6 +219,8 @@ private:
     mutable std::mutex mutex_;
     std::array<Voice, kAllVoices> voices_;
     std::array<Voice, kAllVoices> block_;   // the block being rendered (mixing thread, without mutex_)
+    std::array<u16, kAllVoices> sounding_{}; // indices of the voices the block renders
+    int sounding_count_ = 0;
     bool rendering_ = false;             // a block renders: block_ and reverb_ are the mixing thread's
     std::vector<Change> changes_;        // made while it renders, replayed after it
     std::mutex mix_mutex_;               // one mix() at a time
