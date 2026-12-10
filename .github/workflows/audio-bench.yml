@@ -1,0 +1,27 @@
+name: audio-bench
+on:
+  push:
+    branches: [audio-bench]
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: bench
+      - name: Fetch both mixers
+        run: |
+          git clone -q --depth 1 -b audio-sinc-voices https://github.com/sxdot/GT3-revisited.git sxdot
+          git clone -q --depth 1 -b feat/audiophile-sinc-and-voices https://github.com/keylimesoda/GT3-revisited.git keylimesoda
+          echo "sxdot $(git -C sxdot rev-parse --short HEAD), keylimesoda $(git -C keylimesoda rev-parse --short HEAD)"
+      - name: Build and run
+        run: |
+          echo "## ${{ matrix.os }} ($(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p' | head -1))" >> $GITHUB_STEP_SUMMARY
+          for t in sxdot keylimesoda; do
+            g++ -std=c++20 -O2 -DNDEBUG -I$t/src bench/bench.cpp $t/src/audio/voice_mixer.cpp $t/src/audio/spu_reverb.cpp $t/src/formats/ps_adpcm.cpp -o bench-$t
+          done
+          for t in sxdot keylimesoda; do ./bench-$t $t | tee -a $GITHUB_STEP_SUMMARY; done
