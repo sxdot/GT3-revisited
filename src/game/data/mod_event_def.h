@@ -35,7 +35,8 @@ struct ModEventTune {
 struct ModEventRace {
     std::string course; // course label (table 34)
     int laps = 3;
-    // Optional point-to-point section; normalized course progress (0..1) on the source course.
+    // Ours (issue 707): a point-to-point race, from section_start to section_finish once (fractions of the lap from the start
+    // line, 0 .. 1; a finish below the start runs over the line), in place of laps. The grid lines up behind the start.
     bool section = false;
     float section_start = 0, section_finish = 0;
     // Its own lineup; empty = the event's field. (Championship rounds always race the field.) It is

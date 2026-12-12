@@ -115,6 +115,12 @@ struct RaceSetup {
     // Grid places past the course's table made along its main line (start.h StartRace::made_grid): our own bigger fields
     // (Quick race's custom race, mod events, online), never one of GT3's races.
     MadeGrid made_grid = MadeGrid::Off;
+    // Ours (a mod event race's point-to-point section, issue 707): the single race runs from `section_start` to
+    // `section_finish` (fractions of the lap from the start line; a finish below the start runs over the line). The grid
+    // is made along the main line behind the start, the clock runs from the green light and each car finishes at the
+    // finish; the start line only counts laps. Off: GT3's race.
+    bool section = false;
+    float section_start = 0, section_finish = 0;
     // The solo race modes' recorders as the run starts (race_flow.h SoloRecorders: the race object's input devices and their
     // recordings; the race keeps its own copy). With them car 0 is the player's car, whose frames (pads[0]) its device
     // records, and `ghost_car` (if any) the ghost car, whose frames its device plays, both when their phases run, and the

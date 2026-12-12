@@ -55,6 +55,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <map>
 
@@ -461,6 +462,31 @@ private:
         return it->second;
     }
 
+    // A course's lap length (metres; 0 unknown), read once.
+    float lap_length(App& app, const std::string& course) {
+        auto [it, fresh] = lap_lengths_.try_emplace(course, 0.0f);
+        if (fresh) it->second = course_lap_length(*app.vfs(), course);
+        return it->second;
+    }
+    // A point of a point-to-point section (a fraction of the lap) as the creator shows it: km along the lap from the line.
+    std::string section_point(App& app, const std::string& course, float at) {
+        const float lap = lap_length(app, course);
+        char s[48];
+        if (lap > 0) std::snprintf(s, sizeof(s), "%.2f km of %.2f", double(at * lap / 1000), double(lap / 1000));
+        else std::snprintf(s, sizeof(s), "%.1f%% of the lap", double(at * 100));
+        return s;
+    }
+    // A section's length in the race list.
+    std::string section_text(App& app, const data::ModEventRace& r) {
+        float d = r.section_finish - r.section_start;
+        if (d <= 0) d += 1;
+        const float lap = lap_length(app, r.course);
+        char s[48];
+        if (lap > 0) std::snprintf(s, sizeof(s), "%.2f km sprint", double(d * lap / 1000));
+        else std::snprintf(s, sizeof(s), "sprint");
+        return s;
+    }
+
     std::string course_name(const std::string& label) const {
         for (const PickerCourse& c : courses_)
             if (c.label == label) return c.name;
@@ -745,9 +771,8 @@ private:
         float ry = 146;
         for (size_t k = 0; k < ed_.races.size(); ++k) {
             const data::ModEventRace& r = ed_.races[k];
-            const std::string laps = std::to_string(r.laps) + (r.laps == 1 ? " lap" : " laps");
+            const std::string laps = r.section ? section_text(app, r) : std::to_string(r.laps) + (r.laps == 1 ? " lap" : " laps");
             const bool own = !ed_.championship && !r.opponents.empty();
-            (void)app;
             rows.push_back(action_row("Race " + std::to_string(k + 1), course_name(r.course) + ", " + laps + (own ? ", own cars" : ""),
                                       "{Cross}: its course, laps and opponents", [this, &app, k] { open_race(app, int(k)); }, kRightX, ry,
                                       kRightW));
@@ -776,9 +801,33 @@ private:
             r.course = courses_[size_t((i + (h < 0 ? -1 : 1) + n) % n)].label;
             course_changed(app);
         };
-        rows.push_back(value_row("Laps", std::to_string(r.laps), "{Left/Right}: laps ({L1}/{R1}: 10 at a time)", [this, &r](int h) {
-            r.laps = (r.laps - 1 + h + kMaxLaps * 10) % kMaxLaps + 1, dirty_ = true;
-        }, x, y, w));
+        // Laps round the course, or a point-to-point section of it (issue 707): from a start to a finish, once.
+        rows.push_back(value_row("Race", r.section ? "Point to point" : "Laps",
+                                 "Laps: round the course from its grid. Point to point: from a start of your choosing to a finish, once",
+                                 [this, &r](int) {
+                                     r.section = !r.section;
+                                     if (r.section && r.section_start == r.section_finish) r.section_start = 0, r.section_finish = 0.5f;
+                                     dirty_ = true;
+                                 }, x, y, w));
+        if (!r.section)
+            rows.push_back(value_row("Laps", std::to_string(r.laps), "{Left/Right}: laps ({L1}/{R1}: 10 at a time)", [this, &r](int h) {
+                r.laps = (r.laps - 1 + h + kMaxLaps * 10) % kMaxLaps + 1, dirty_ = true;
+            }, x, y, w));
+        else {
+            // In steps of 0.5% of the lap (L1/R1: 5%), round the lap; start and finish never the same point.
+            auto move = [this](float& at, float other, int h) {
+                int k = int(std::lround(at * 200)) + h;
+                k = ((k % 200) + 200) % 200;
+                if (k == int(std::lround(other * 200)) % 200) k = ((k + (h < 0 ? -1 : 1)) % 200 + 200) % 200;
+                at = float(k) / 200, dirty_ = true;
+            };
+            rows.push_back(value_row("Start", section_point(app, r.course, r.section_start),
+                                     "{Left/Right}: where the race starts, along the lap from the start line ({L1}/{R1}: 10 steps); the grid lines up behind it",
+                                     [&r, move](int h) { move(r.section_start, r.section_finish, h); }, x, y, w));
+            rows.push_back(value_row("Finish", section_point(app, r.course, r.section_finish),
+                                     "{Left/Right}: where the race finishes ({L1}/{R1}: 10 steps); before the start: the race runs over the start line",
+                                     [&r, move](int h) { move(r.section_finish, r.section_start, h); }, x, y, w));
+        }
         static const char* const kSkillNames[] = {"League's", "Easy", "Normal", "Hard", "Professional"};
         rows.push_back(value_row("Skill", kSkillNames[std::clamp(r.skill, -1, 3) + 1], skill_facts(r),
                                  [this, &r](int h) { r.skill = (r.skill + 1 + (h < 0 ? -1 : 1) + 5) % 5 - 1, dirty_ = true; }, x, y, w));
@@ -1960,6 +2009,7 @@ private:
     std::vector<PickerCourse> courses_;
     std::vector<std::string> leagues_;
     std::map<std::string, int> grid_limits_;
+    std::map<std::string, float> lap_lengths_; // lap_length
     u32 max_prize_ = 0, max_bonus_ = 0;
     std::vector<data::ModEventDef> events_;
     std::vector<std::optional<game::CarFacts>> facts_; // per car, for the list's filters (stock)

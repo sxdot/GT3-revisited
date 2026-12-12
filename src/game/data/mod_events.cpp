@@ -274,6 +274,12 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
         };
         r.section_start = fraction("section_start");
         r.section_finish = fraction("section_finish");
+        if (r.section_start >= 1) r.section_start = 0; // (the lap's end is its start)
+        if (r.section_finish >= 1) r.section_finish = 0;
+        if (r.section && r.section_start == r.section_finish) {
+            if (warnings) warnings->push_back("[" + sec + "] section: its start and finish are the same point; the race runs laps");
+            r.section = false;
+        }
         r.opponents = parse_lineup(get(sec.c_str(), "opponents"));
         r.cars = int(std::clamp<long>(integer(get(sec.c_str(), "cars")).value_or(0), 0, ModEventDef::kMaxOpponents));
         r.skill = keyword(get(sec.c_str(), "skill"), kSkills, "skill", "[" + sec + "] skill", warnings) - 1;
@@ -526,7 +532,7 @@ bool add_mod_event(CarDatabase& db, const ModEventDef& def, std::string* error) 
             put32(b, kPaints + 4 * i, i < lineup.size() ? lineup[i].color : 0xFFFFFFFFu);
         }
         put64(b, kRegulation, regulation.empty() ? none : db::id_hash(regulation));
-        put8(b, kLaps, u8(std::clamp(r.laps, 1, 99)));
+        put8(b, kLaps, u8(r.section ? 1 : std::clamp(r.laps, 1, 99))); // (a point-to-point section runs once)
         put8(b, kLicense, u8(std::clamp(ev.def.license, 0, 6)));
         // The cars it draws: the player and as many opponents as it asks for (cars =, up to 31), more than the pool
         // holds too (GT3's draw repeats cars once every entry is taken: a one-make race from a pool of one); when it

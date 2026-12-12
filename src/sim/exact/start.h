@@ -70,6 +70,9 @@ struct StartRace {
     // of read from what follows the table. Our own bigger fields only (RaceSetup::made_grid); GT3's races read the table.
     MadeGrid made_grid = MadeGrid::Off;
     const collide::exact::Course* walls = nullptr; // the course's walls, which the made places keep clear of
+    // Ours (RaceSetup::section): every grid place made along the main line behind `section_start` (metres along the lap).
+    bool section = false;
+    F section_start;
 };
 
 // A race entry (the race info's entry list, i).
