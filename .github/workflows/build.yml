@@ -22,6 +22,11 @@ on:
         description: "Make the nightly build now, from the newest master commit whose CI passed"
         default: false
         type: boolean
+      platforms:
+        description: "Which platforms' jobs run (all, or one: macos, linux, windows, android)"
+        default: all
+        type: choice
+        options: [all, macos, linux, windows, android]
 
 # A pull request's newer run, or its merge or close, cancels its run still in progress. Other runs
 # (master's push runs, tags, the nightly, manual runs) are never cancelled: a release's tag reads its
@@ -71,11 +76,11 @@ concurrency:
 
 jobs:
   desktop:
-    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) # (the nightly's and a tag's commit passed them in its push run)
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'workflow_dispatch' || inputs.platforms != 'android') # (the nightly's and a tag's commit passed them in its push run)
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15]
+        os: ${{ fromJSON(inputs.platforms == 'windows' && '["windows-2022"]' || inputs.platforms == 'macos' && '["macos-15"]' || inputs.platforms == 'linux' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-2022", "macos-15"]') }}
     runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -95,7 +100,7 @@ jobs:
         run: ctest --test-dir build -C Release --output-on-failure
 
   android:
-    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) # (the nightly's and a tag's commit passed them in its push run)
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'android') # (the nightly's and a tag's commit passed them in its push run)
     runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
@@ -144,7 +149,7 @@ jobs:
   # iOS (docs/dev/PLATFORMS.md "iOS"): no signing without GT3R_IOS_TEAM, so no artifact either
   # (an unsigned app installs nowhere).
   ios:
-    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) # (the nightly's and a tag's commit passed them in its push run)
+    if: github.event_name != 'schedule' && !inputs.nightly && github.event.action != 'closed' && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) && (github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'macos') # (the nightly's and a tag's commit passed them in its push run)
     # The self-hosted macOS image has Xcode 27.1.
     runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'macos-15' }}
     steps:
@@ -246,18 +251,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            name: macos-arm64
-          - os: windows-2022
-            name: windows-x64
-          # PC VR (docs/dev/VR.md): its own package, gt3r-windows-x64-vr.zip once released, while VR
-          # takes SDL's development branch.
-          - os: windows-2022
-            name: windows-x64-vr
-            cmake: -DGT3R_XR=ON
-          - os: ubuntu-22.04 # older glibc: runs on more distributions
-            name: linux-x86_64
+        include: ${{ fromJSON(!inputs.nightly && inputs.platforms == 'windows' && '[{"os":"windows-2022","name":"windows-x64"},{"os":"windows-2022","name":"windows-x64-vr","cmake":"-DGT3R_XR=ON"}]' || !inputs.nightly && inputs.platforms == 'macos' && '[{"os":"macos-15","name":"macos-arm64"}]' || !inputs.nightly && inputs.platforms == 'linux' && '[{"os":"ubuntu-22.04","name":"linux-x86_64"}]' || '[{"os":"macos-15","name":"macos-arm64"},{"os":"windows-2022","name":"windows-x64"},{"os":"windows-2022","name":"windows-x64-vr","cmake":"-DGT3R_XR=ON"},{"os":"ubuntu-22.04","name":"linux-x86_64"}]') }}
     runs-on: ${{ matrix.os == 'macos-15' && vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || matrix.os }}
     permissions:
       contents: read
@@ -346,7 +340,7 @@ jobs:
     timeout-minutes: 60 # (a hung build fails instead of holding the nightly back)
     if: >-
       !cancelled() && needs.nightly.result != 'failure' &&
-      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly && (inputs.platforms == 'all' || inputs.platforms == 'android')) || needs.nightly.outputs.build == 'true')
     runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
@@ -421,7 +415,7 @@ jobs:
     timeout-minutes: 60 # (a hung build fails instead of holding the nightly back)
     if: >-
       !cancelled() && needs.nightly.result != 'failure' &&
-      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly) || needs.nightly.outputs.build == 'true')
+      (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && !inputs.nightly && (inputs.platforms == 'all' || inputs.platforms == 'android')) || needs.nightly.outputs.build == 'true')
     runs-on: ${{ vars.GT3R_SELF_HOSTED == 'true' && ((github.event_name == 'workflow_dispatch' && !inputs.nightly) || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))) && fromJSON('["self-hosted", "gt3r-macos"]') || 'ubuntu-24.04' }}
     env:
       GRADLE_USER_HOME: ${{ github.workspace }}/.gradle-home
