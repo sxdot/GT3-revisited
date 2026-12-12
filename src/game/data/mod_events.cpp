@@ -264,6 +264,16 @@ std::optional<ModEventDef> parse_mod_event(std::string_view text, const std::str
         ModEventRace r;
         r.course = get(sec.c_str(), "course");
         r.laps = int(std::clamp<long>(integer(get(sec.c_str(), "laps")).value_or(3), 1, 99));
+        const std::string section = to_lower(get(sec.c_str(), "section"));
+        r.section = section == "true" || section == "1" || section == "yes";
+        auto fraction = [&](const char* key) {
+            const std::string value = get(sec.c_str(), key);
+            char* end = nullptr;
+            const float n = std::strtof(value.c_str(), &end);
+            return end == value.c_str() || *end ? 0.0f : std::clamp(n, 0.0f, 1.0f);
+        };
+        r.section_start = fraction("section_start");
+        r.section_finish = fraction("section_finish");
         r.opponents = parse_lineup(get(sec.c_str(), "opponents"));
         r.cars = int(std::clamp<long>(integer(get(sec.c_str(), "cars")).value_or(0), 0, ModEventDef::kMaxOpponents));
         r.skill = keyword(get(sec.c_str(), "skill"), kSkills, "skill", "[" + sec + "] skill", warnings) - 1;
@@ -344,6 +354,14 @@ std::string format_mod_event(const ModEventDef& d) {
         const std::string sec = "race" + std::to_string(k + 1);
         ini.set(sec, "course", r.course);
         ini.set(sec, "laps", std::to_string(r.laps));
+        if (r.section) {
+            char start[32], finish[32];
+            std::snprintf(start, sizeof(start), "%.7f", double(r.section_start));
+            std::snprintf(finish, sizeof(finish), "%.7f", double(r.section_finish));
+            ini.set(sec, "section", "true");
+            ini.set(sec, "section_start", start);
+            ini.set(sec, "section_finish", finish);
+        }
         ini.set(sec, "skill", kSkills[std::clamp(r.skill, -1, 3) + 1]);
         if (r.start >= 0) ini.set(sec, "start", kStarts[std::clamp(r.start, -1, 1) + 1]);
         if (r.wear >= 0) ini.set(sec, "tire_wear", kWears[std::clamp(r.wear, -1, 1) + 1]);
