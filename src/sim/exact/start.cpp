@@ -400,13 +400,6 @@ bool road_across(const StartRace& race, F dist, u8 road, Across& o) {
 }
 } // namespace
 
-bool racing_line_point(const StartRace& race, F dist, F& x, F& y) {
-    if (race.ai->resolve(6) == -1) return false;
-    s32 seg = -1;
-    F z, h;
-    return line_position(race, 6, dist, seg, x, y, z, h);
-}
-
 bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
     const std::vector<CourseQuery::Slot>& grid = race.course->grid();
     const int n = int(grid.size());
@@ -575,6 +568,7 @@ void v080_road_span(const StartRace& race, F x, F y, F z, F h, s32 hint, u8 road
     }
 }
 } // namespace
+
 
 bool v080_made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
     const AiCourse& k = *race.ai;
@@ -859,6 +853,13 @@ void setup(Car& c, Record& img, Spec& spec, const StartRace& race, const StartEn
 }
 
 } // namespace
+
+bool racing_line_point(const StartRace& race, F dist, F& x, F& y) {
+    if (race.ai->resolve(6) == -1) return false;
+    s32 seg = -1;
+    F z, h;
+    return line_position(race, 6, dist, seg, x, y, z, h);
+}
 
 F nose_progress(const Car& c, const CourseQuery& q) {
     const F f = c.p.body_front;
