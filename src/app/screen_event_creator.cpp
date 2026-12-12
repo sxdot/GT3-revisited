@@ -384,6 +384,8 @@ private:
     static constexpr float kLeftX = 8, kLeftW = 310, kRowH = 18, kTopY = 26;
     static constexpr float kRightX = 326, kRightW = 306;
     static constexpr float kButtonY = 318, kButtonH = 22;
+    // A point-to-point race's Start point / Finish point rows, under its map at the right of the race page.
+    static constexpr float kSectionX = 256, kSectionW = 376, kSectionRowsY = kButtonY - 6 - 2 * kRowH;
 
     // --- data -----------------------------------------------------------------------------------
 
@@ -541,10 +543,10 @@ private:
     // selected one (the Finish row's, else the start).
     void render_section_map(App& app, Ui& ui, const data::ModEventRace& r, UiRect area) {
         load_section_map(app, r.course);
-        ui.text(area.x, area.y, "Tap the map to place the start, or the finish with its row chosen", colors::kDim);
+        ui.text(area.x, area.y, "Tap the map to place the start point, or the finish point with its row chosen", colors::kDim);
         area.y += 14, area.h -= 14;
         if (!map_.tex || map_.img.w == 0 || map_.centre.size() < 2) {
-            ui.text(area.x, area.y + 20, "No map of this course: use Left/Right on Start and Finish", colors::kDim);
+            ui.text(area.x, area.y + 20, "No map of this course: use Left/Right on its points", colors::kDim);
             map_.box = {};
             return;
         }
@@ -580,7 +582,7 @@ private:
                           x, z);
         const float at = section_at(x, z);
         const std::vector<Row> rows = build_rows(app);
-        const bool finish = sel_ >= 0 && sel_ < int(rows.size()) && rows[size_t(sel_)].label == "Finish";
+        const bool finish = sel_ >= 0 && sel_ < int(rows.size()) && rows[size_t(sel_)].label == "Finish point";
         float& mine = finish ? r.section_finish : r.section_start;
         const float other = finish ? r.section_start : r.section_finish;
         if (std::lround(at * 200) == std::lround(other * 200)) return; // (start and finish never the same point)
@@ -940,12 +942,16 @@ private:
                 if (k == int(std::lround(other * 200)) % 200) k = ((k + (h < 0 ? -1 : 1)) % 200 + 200) % 200;
                 at = float(k) / 200, dirty_ = true;
             };
-            rows.push_back(value_row("Start", section_point(app, r.course, r.section_start),
+            // Under the map at the right (the left column is full).
+            float py = kSectionRowsY;
+            rows.push_back(value_row("Start point", section_point(app, r.course, r.section_start),
                                      "{Left/Right}: where the race starts, along the lap from the start line ({L1}/{R1}: 10 steps); the grid lines up behind it",
-                                     [&r, move](int h) { move(r.section_start, r.section_finish, h); }, x, y, w));
-            rows.push_back(value_row("Finish", section_point(app, r.course, r.section_finish),
+                                     [&r, move](int h) { move(r.section_start, r.section_finish, h); }, kSectionX, py,
+                                     kSectionW));
+            rows.push_back(value_row("Finish point", section_point(app, r.course, r.section_finish),
                                      "{Left/Right}: where the race finishes ({L1}/{R1}: 10 steps); before the start: the race runs over the start line",
-                                     [&r, move](int h) { move(r.section_finish, r.section_start, h); }, x, y, w));
+                                     [&r, move](int h) { move(r.section_finish, r.section_start, h); }, kSectionX, py,
+                                     kSectionW));
         }
         static const char* const kSkillNames[] = {"League's", "Easy", "Normal", "Hard", "Professional"};
         rows.push_back(value_row("Skill", kSkillNames[std::clamp(r.skill, -1, 3) + 1], skill_facts(r),
@@ -1978,7 +1984,7 @@ private:
             float y = kTopY + 4;
             const std::vector<data::ModEventCar>& p = race_pool(r);
             if (r.section) { // ours: the course map with the section's start and finish, placed by a tap (issue 707)
-                render_section_map(app, ui, r, {x, y, 632 - x, kButtonY - 8 - y});
+                render_section_map(app, ui, r, {x, y, 632 - x, kSectionRowsY - 4 - y});
                 return;
             }
             ui.text(x, y, ed_.championship || r.opponents.empty() ? "It draws from the event's opponents:" : "It draws from its own cars:",
