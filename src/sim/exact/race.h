@@ -262,6 +262,12 @@ public:
     Conductor kind() const { return kind_; }
     const RaceInputs& inputs() const { return race_; }
     const RaceFlowInputs& flow_inputs() const { return flow_in_; }
+    // Ours: a point-to-point section's start and finish on the racing line (x, z in the world's axes: the car's x and -y),
+    // when the race has a section and the course a line.
+    struct SectionMarks {
+        float start_x, start_z, finish_x, finish_z;
+    };
+    const std::optional<SectionMarks>& section_marks() const { return section_marks_; }
     const RaceCourse& course() const { return *course_; }
     const RubberBand& band() const { return band_; }
     const RaceConfig& rules() const { return cfg_; }
@@ -323,6 +329,7 @@ private:
     s32 band_mode_ = -1;
     bool band_cap_ = false;
     RaceFlowInputs flow_in_;
+    std::optional<SectionMarks> section_marks_; // section_marks
     PitInputs pit_in_;
     std::array<u32, 16> effect_kinds_{}; // 0x3306D0: a surface's effect kind
     std::array<F, 8> effect_scales_{};   // 0x330730: the size classes' emission scales

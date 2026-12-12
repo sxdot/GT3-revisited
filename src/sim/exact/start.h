@@ -95,6 +95,9 @@ struct StartEntry {
 // The per-car part of 0x1F3628 for entry i of the race: the whole record. `later`: the later builds' own words of the
 // record as the start leaves them (Car::later, not in the record image; zero on GT3's discs).
 Record start_car(const StartRace& race, const StartEntry& e, int i, Car::Later* later = nullptr);
+// Ours: the point (x, y) of the course's main racing line at race distance `dist` (wrapped into the lap); false without the
+// line. (A point-to-point section's start and finish on the mini-map.)
+bool racing_line_point(const StartRace& race, F dist, F& x, F& y);
 // The drive of an entry's car outside its record (Car::ev): on for an electric mod car on its own motor, with its regen.
 // (A race recorded while electric cars raced on their donor's engine has that engine in its equipment, and keeps it.)
 ElectricDrive electric_drive(const data::CarDatabase* db, const Equipment& eq);

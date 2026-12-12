@@ -1077,7 +1077,8 @@ opponents = r34_gtr_v_99   ; a lineup of its own (single races only)
   and each car finishes when it reaches `section_finish`, once (its `laps` are
   not used; the race shows as 1 lap). The start line it may cross on the way
   counts no lap. Points are fractions of the lap from the start line, and the
-  creator shows them in km. Single races of GT Mode and the arcade only; a
+  creator shows them in km and on the course's map (a tap there places
+  them). The race's mini-map marks the start (green) and finish (chequered). Single races of GT Mode and the arcade only; a
   start and finish at the same point race laps. A course without a racing
   line starts on its own grid.
 - `start` and `tire_wear` copy the disc's own races' bytes: `rolling` an

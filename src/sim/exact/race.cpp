@@ -201,6 +201,11 @@ ExactRace::ExactRace(const RaceSetup& s) {
     r.info = s.info, r.conductor = s.conductor, r.course_addr = s.course_addr, r.road = s.road_addr;
     r.made_grid = s.made_grid, r.walls = course_->collision.get();
     r.section = section, r.section_start = f.section_start;
+    if (section) {
+        F sx, sy, fx, fy;
+        if (racing_line_point(r, f.section_start, sx, sy) && racing_line_point(r, f.section_start + f.section_length, fx, fy))
+            section_marks_ = SectionMarks{sx.host(), -sy.host(), fx.host(), -fy.host()};
+    }
     const StartResult sr = start_cars(r, s.entries);
     cars_.resize(n);
     for (size_t i = 0; i < n; ++i) {

@@ -400,6 +400,13 @@ bool road_across(const StartRace& race, F dist, u8 road, Across& o) {
 }
 } // namespace
 
+bool racing_line_point(const StartRace& race, F dist, F& x, F& y) {
+    if (race.ai->resolve(6) == -1) return false;
+    s32 seg = -1;
+    F z, h;
+    return line_position(race, 6, dist, seg, x, y, z, h);
+}
+
 bool made_grid_slot(const StartRace& race, int slot, s32& seg, F& x, F& y, F& z, F& heading) {
     const std::vector<CourseQuery::Slot>& grid = race.course->grid();
     const int n = int(grid.size());
