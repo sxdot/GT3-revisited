@@ -414,7 +414,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
         rumble_.update(s, vehicle_->telemetry(), ev, in, dt);
     }
     {
-        if (se_on()) update_tyre_sounds(app, s);
+        if (se_on() && !seeking_) update_tyre_sounds(app, s);
         step_car_looks(float(dt));
         // Force feedback is sent once per frame: keep the strongest hits of the frame's steps.
         ffb_wall_ = std::max(ffb_wall_, std::fabs(vehicle_->wall_impulse()));
@@ -440,7 +440,7 @@ void RaceScreen::tick(App& app, const PadState& race_pad) {
     const bool runup = flying_runup();
     if (flying_runup_ && !runup && !replaying_ && !demo_ && !attract_ && !backdrop_) flying_start_signal(app);
     flying_runup_ = runup;
-    ambience_.tick(app.audio().voices(), h.hit ? (h.surface >> 8) : 0);
+    if (!seeking_) ambience_.tick(app.audio().voices(), h.hit ? (h.surface >> 8) : 0);
     // (No respawns, as in GT3: a car stays where it is.)
 }
 
@@ -681,10 +681,27 @@ void RaceScreen::update_drive(App& app, double dt) {
     // with it on).
     bool own_race_pad = !app.input().race_uses_menu_pad(0);
     if (replaying_ || demo_replay() || race_preview_) {
-        // Replays and the Preview: GT3's replay pad (screen_race_replay.cpp, presentation §G3).
-        replay_pad(m);
+        const bool can_scrub = scrub_allowed();
+        const bool held = can_scrub && update_replay_scrub(app, m, dt);
+        if (photo_) return; // (R3 on a paused replay: Photo mode)
+        // Replays and the Preview: GT3's replay pad (screen_race_replay.cpp, presentation §G3); while scrubbing, view mode
+        // 1's L1 / R1 cuts are the scrub's jumps.
+        if (!held || view_settings().mode != 1) replay_pad(m);
         camera_.set_look_back(false);
         camera_.set_look(0, 0);
+        if (held) {
+            // The replay held (paused, or a seek running): the camera's switches and aim still answer.
+            render_state_ = vehicle_->state();
+            if (field_ && field_->has_second()) render_state2_ = field_->second_state();
+            if (seek_.active()) { // (the frames a seek passes through: the camera on them, not trailing behind)
+                camera_.snap(render_state_);
+                if (field_ && field_->has_second()) camera2_.snap(render_state2_);
+            }
+            director_.set_view_mode(view_settings().mode);
+            update_race_camera(pad, dt);
+            update_shot_filter();
+            return;
+        }
     } else {
         app.note_driving(); // (mouse steering: the cursor kept in view and in the window)
         if (rpressed(PadButton::R1)) next_view(camera_, 0);
@@ -702,10 +719,15 @@ void RaceScreen::update_drive(App& app, double dt) {
     if (last_counter_) frame_ms_ = double(now - last_counter_) * 1000.0 / double(SDL_GetPerformanceFrequency());
     last_counter_ = now;
 
-    int n = step_.advance(dt);
+    const double sim_dt = scrub_allowed() ? dt * scrub_.speed() : dt;
+    const int max_ticks = scrub_allowed() && scrub_.speed() > 1.0 ? std::max(8, int(std::ceil(8.0 * scrub_.speed()))) : 8;
+    int n = step_.advance(sim_dt, max_ticks);
     if (online_) n = online_ticks(n);
     Uint64 h_t0 = SDL_GetTicksNS();
-    for (int i = 0; i < n; ++i) tick(app, pad), record_photo_history();
+    for (int i = 0; i < n; ++i) {
+        tick(app, pad), record_photo_history();
+        if (keyframes_.should_capture(replay_frame()) && scrub_possible() && !export_) capture_replay_keyframe();
+    }
     hitch::ticks = n, hitch::ticks_ms = double(SDL_GetTicksNS() - h_t0) / 1e6;
     hitch::smoke = int(smoke_.live()), hitch::x = render_state_.position.x, hitch::z = render_state_.position.z;
     hitch::race_t = float(race_time_);
@@ -797,9 +819,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     // The replay director's view mode (presentation §G2): REPLAY OPTIONS', or the attract
     // demo's pick; mode 1 cuts on its own timer.
     director_.set_view_mode(view_settings().mode);
-    if (replaying_ || attract_) update_replay_focus(dt); // the followed car (TARGET), the pad's views and cuts
-    update_camera_manager(dt);                           // the music's cut requests, view mode 1's cuts
-    update_race_camera(pad, dt);
+    const double cam_dt = scrub_allowed() ? sim_dt : dt;
+    if (replaying_ || attract_) update_replay_focus(cam_dt); // the followed car (TARGET), the pad's views and cuts
+    update_camera_manager(cam_dt);                           // the music's cut requests, view mode 1's cuts
+    update_race_camera(pad, cam_dt);
     if (director_.take_aim_cut()) aim_left_ = aim_total_ = 0; // a new shot ends the aim's move (presentation §G4e)
     update_shot_filter();
     if (const float d = director_.take_dissolve(); d > 0) start_dissolve(d); // a course record's own
@@ -807,8 +830,10 @@ void RaceScreen::update_drive(App& app, double dt) {
     // (A car the computer drives sends nothing, physics §1.2; nor an online race while its window is away, focus_quiet_.)
     bool feel = rumble_on_ && !replaying_ && !demo_ && !race_preview_ && !focus_quiet_;
     app.input().set_rumble(0, feel ? rumble_.rumble(app.input().gt3_rumble(0), app.input().dualsense(0)) : PadRumble{});
-    update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
-    update_course_ambience(app);
+    if (!scrub_muted_) {
+        update_car_sounds(app, dt); // (a video export: a tick an update, its sound captured)
+        update_course_ambience(app);
+    }
     // Controller force feedback (triggers, wheels) while someone is driving.
     if (!replaying_ && !demo_ && !race_preview_ && !focus_quiet_) {
         if (!finished_ && (rumble_on_ || wheel_force_on_))
@@ -893,30 +918,63 @@ void RaceScreen::update_pylons(double dt) {
     }
 }
 
-// Tyre smoke / dust: every car's wheels emit each tick (their smoke emission, physics §8.3b), then the puffs move.
+// Tyre smoke / dust: every car's wheels emit each tick (their smoke emission, physics §8.3b), then the puffs move. With
+// the volumetric spray (passes_frame_.spray) the same wheels, and the cars as boxes the air flows around, are its input
+// (race/volumetric_spray.h); the puffs still move but are not drawn.
 void RaceScreen::update_smoke(double dt) {
     if (!smoke_.loaded()) return;
+    const bool spray = passes_frame_.spray && vol_spray_.loaded();
+    if (spray && !vol_spray_active_) vol_spray_.clear();
+    vol_spray_active_ = spray;
+    if (spray) vol_spray_.begin_step();
     const track::Track* rt = track_ ? track_->runtime() : nullptr;
-    auto car = [&](const sim::VehicleState& st, const sim::VehicleTelemetry* tp) {
+    auto car = [&](const sim::VehicleState& st, const sim::VehicleSetup& su, const sim::VehicleTelemetry* tp, size_t slot) {
         if (!tp) return;
         const sim::VehicleTelemetry& t = *tp;
+        // The car's axes (the car frame: +X right, +Y up, nose -Z).
+        const render::Mat4 frame = car_matrix(st);
+        const render::Vec3 right{frame.at(0, 0), frame.at(1, 0), frame.at(2, 0)}, up{frame.at(0, 1), frame.at(1, 1), frame.at(2, 1)};
+        const render::Vec3 fwd{-frame.at(0, 2), -frame.at(1, 2), -frame.at(2, 2)};
+        const render::Vec3 vel{st.velocity.x, st.velocity.y, st.velocity.z};
+        float ground = 0;
+        int grounded = 0;
         for (size_t i = 0; i < 4; ++i) {
             const sim::WheelState& w = st.wheels[i];
-            if (!w.grounded || t.smoke_emit[i] <= 0.001f) continue; // the wheel's smoke emission (physics §8.3b)
+            if (!w.grounded) continue;
             float sun = 1;
-            if (rt) {
+            if (rt && (spray || t.smoke_emit[i] > 0.001f)) {
                 RoadShade rs = road_shade(rt->road(), w.contact.x, w.contact.z, w.contact.y + 1.0f);
                 if (rs.hit) sun = rs.a;
             }
-            smoke_.emit({w.contact.x, w.contact.y, w.contact.z}, sim::surface_index(w.surface), t.smoke_emit[i], sun,
-                        (i & 1) != 0);
+            if (t.smoke_emit[i] > 0.001f) // the wheel's smoke emission (physics §8.3b)
+                smoke_.emit({w.contact.x, w.contact.y, w.contact.z}, sim::surface_index(w.surface), t.smoke_emit[i], sun,
+                            (i & 1) != 0);
+            if (!spray) continue;
+            const render::Vec3 contact{w.contact.x, w.contact.y, w.contact.z};
+            ground += contact.y, ++grounded;
+            const float radius = su.wheels[i].radius;
+            const float c = std::cos(w.steer_angle), sn = std::sin(w.steer_angle); // (+: steered right)
+            const render::Vec3 wfwd = fwd * c + right * sn, wright = right * c - fwd * sn;
+            const float hub = render::dot(vel, wfwd);
+            vol_spray_.set_wheel(slot, int(i), contact, vel, wfwd, wright, radius, std::fabs(w.angular_velocity) * radius,
+                                 w.slip_ratio * std::max(std::fabs(hub), 1.0f), w.slip_angle, w.suspension,
+                                 sim::surface_index(w.surface), std::max(t.smoke_emit[i], 0.0f), sun);
         }
+        if (!spray) return;
+        // The car's box: as wide as its wheels, as long as its body (the extents from the centre of gravity), 1.3 m high.
+        float half_w = 0;
+        for (const sim::VehicleSetup::Wheel& w : su.wheels) half_w = std::max(half_w, std::fabs(w.rest_center.x) + 0.5f * w.width);
+        const render::Vec3 half{half_w, 0.65f, 0.5f * (su.cog_front_extent + su.cog_rear_extent)};
+        const render::Vec3 centre = frame.transform_point({0, 0.65f, su.cog_offset.z + 0.5f * (su.cog_rear_extent - su.cog_front_extent)});
+        vol_spray_.set_car(slot, centre, vel, right, up, fwd, half, grounded ? ground / float(grounded) : st.position.y);
     };
-    if (vehicle_) car(vehicle_->state(), vehicle_->telemetry());
-    if (field_ && field_->has_second()) car(field_->second_state(), field_->second_telemetry());
+    if (vehicle_) car(vehicle_->state(), vehicle_->setup(), vehicle_->telemetry(), 0);
+    if (field_ && field_->has_second()) car(field_->second_state(), field_->second_setup(), field_->second_telemetry(), 1);
     if (const RaceField* f = exact_field())
-        for (int i = 0; i < f->opponents(); ++i) car(f->opponent_state(i), f->opponent_telemetry(i));
+        for (int i = 0; i < f->opponents(); ++i)
+            car(f->opponent_state(i), f->opponent_setup(i), f->opponent_telemetry(i), 2 + size_t(i));
     smoke_.update(dt);
+    if (spray) vol_spray_.end_step(dt);
 }
 
 } // namespace gt3r::race_screen

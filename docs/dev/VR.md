@@ -8,7 +8,8 @@ panel in front. The VR controllers
 drive the same virtual DualShock 2 as any pad; on a PC a wheel or a pad does too.
 
 Builds with `GT3R_XR` (the Quest APK, `-Pquest`; the Windows package
-`gt3r-windows-x64-vr.zip`) contain it; every other build compiles none of it.
+`gt3r-windows-x64-vr.zip`; the Linux arm64 package `gt3r-linux-arm64-vr.AppImage`)
+contain it; every other build compiles none of it.
 
 ## Status (2026-10-19)
 
@@ -18,6 +19,7 @@ Builds with `GT3R_XR` (the Quest APK, `-Pquest`; the Windows package
 | Chase views, steering wheel mode, haptics, the menus' pointer | ✅ verified on the Quest 3 (2026-10-19). The pointer's hover focus and the arcade pickers' strip taps (one click chooses) came after that test: covered by disc tests, not yet re-tried in the headset |
 | Disc from the system file picker (the release APK has no `run-as`) | ✅ verified on the Quest 3 (2026-10-19): Settings > Disc & saves > Browse for a disc image opens the picker over the game; a disc in Download opens through its `content://` URI |
 | Quest 2 / 3S / Pro | ⚠️ unverified (same APK; Quest 2 has less GPU headroom: lower `[vr] resolution` if it misses frames) |
+| Steam Frame (`gt3r-linux-arm64-vr.AppImage`) | ⚠️ GT4 Revisited's build of the same engine started on a Steam Frame and opened its disc through the game's own browser (the desktop's file window shows nothing there: `platform/file_window.h`); races in the headset not yet tried |
 | Linux + Monado (simulated headset) | ✅ the session, swapchains, frames and stereo races run under Monado's null compositor (below); used for testing without a headset |
 | PC VR (Quest Link, SteamVR) | ✅ played by hand on a Quest 3 over Quest Link (USB). Under SteamVR's null headset on an RTX 3080, with Meta's as the system's runtime: stereo races (~120 fps at 1852x2056 per eye), auto takes the running SteamVR, `runtime = steamvr` starts it, and SteamVR makes a `frame_controller` binding from ours. The window, its mouse and Recenter view also under Monado on Linux |
 | Wheel and force feedback in VR | ⚠️ unverified on a real wheel: they use the desktop's input, and SDL opens force feedback for use without window focus. On the Quest, players report a G29 in PS3 mode steers with no force feedback; force feedback there comes only from SDL's Logitech USB driver (G29 in PS3 mode, G27, G25, Driving Force GT; [INPUT](../INPUT.md#force-feedback-ffb)) |
@@ -71,6 +73,16 @@ and USB controllers' recovery (`sdl-hidapi-reopen.patch`), the same files for bo
 SDLs. When SDL 3.6 is released and the main package moves to it, the two packages can become one; `[vr] enabled` would then have to default to off, since
 opening OpenXR starts SteamVR on any computer that has it. The package's own
 **Download update** asks for `gt3r-windows-x64-vr.zip`.
+
+Linux arm64 package: CI's `linux-arm64-vr` row (an `ubuntu-22.04-arm` runner, glibc 2.35:
+SteamOS, Raspberry Pi OS Bookworm and newer, Ubuntu 22.04 and newer) builds with
+`-DGT3R_XR=ON`, and `tools/release/appimage.sh` makes `gt3r-linux-arm64-vr.AppImage` of the
+installed package. The configure step builds Khronos's OpenXR loader from its source at the
+same version as the Windows one (`cmake/Dependencies.cmake`); it goes into the package's
+`lib/` as `libopenxr_loader.so.1` with `LICENSE-OpenXR.txt`, and `bin/gt3r`'s run path
+(`$ORIGIN/../lib`) finds it. It is the only arm64 Linux package: with no headset runtime it
+plays on the screen, so it serves arm64 computers too. Its **Download update** asks for
+`gt3r-linux-arm64-vr.AppImage`.
 
 ## How it works
 
@@ -180,7 +192,16 @@ Japan-only marks (`(J)`) add nothing to them.
 **The desktop's window.** `xr::Session::mirror_to` claims the window for the GPU
 device, separately from the offscreen 2D renderer, and `end_frame` draws into it in
 the same command buffer: the screen letterboxed, or in a stereo frame the left eye
-filling the window, cropped, with the HUD panel over it. The swapchain texture is
+filling the window, cropped, with the HUD panel over it. An eye's lens is off center: it
+sees further to its own side than toward the nose (a Valve Index's left eye about 57
+degrees left and 46.5 right), so the middle of its picture looks about 14 degrees toward
+that side. With `window_crop` on (the default), `xr::fit_eye_centered` puts the head's
+forward direction at the window's center instead and shows the widest view about it, of
+the window's shape, that the eye's picture holds: from the eye's field of view and pose
+every frame, so a headset with angled screens is centered too. The view is zoomed in by
+the difference (up to about a fifth narrower on an Index). Near things such as the dashboard still
+sit half the distance between the eyes to the side, since the picture is the left
+eye's. The swapchain texture is
 acquired without waiting, in mailbox mode when the driver has it, so the window
 drops frames rather than holding the headset to the desktop's refresh. It is asked
 for on every frame, even one the headset isn't showing and even when it comes back empty
@@ -291,6 +312,7 @@ the rates the headset offers (`XR_FB_display_refresh_rate`, 90 Hz default).
 | `seat_offset` | `0.36` | metres from the car's centre line to a left or right seat (0.1..0.6) |
 | `refresh` | `90` | Hz (nearest offered; where the headset offers a choice to games: PC runtimes set it themselves) |
 | `resolution` | `1.0` | eye size x the recommended size (0.5..1.5); restart |
+| `window_crop` | `on` | desktops: the window's view of a stereo race centered where the head looks (Settings > VR > Window view centered); `off`: the left eye's whole picture |
 
 ## Testing
 

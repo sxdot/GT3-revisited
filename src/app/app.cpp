@@ -7,9 +7,11 @@
 #include "app/presence.h"
 #include "app/updates.h"
 
+#include "base/flight_recorder.h"
 #include "base/frame_clock.h"
 #include "base/log.h"
 #include "base/log_file.h"
+#include "base/screen_stack.h"
 #include "platform/crash_handlers.h"
 #include "disc/region.h"
 #include "gt3r_version.h"
@@ -21,6 +23,7 @@
 #include "game/gt_save.h"
 #include "game/save_folder.h"
 #include "platform/document_tree.h"
+#include "platform/file_window.h"
 #include "platform/aspect.h"
 #include "platform/ios_files.h"
 #include "platform/launcher.h"
@@ -29,6 +32,7 @@
 #include "platform/render_scale.h"
 #include "platform/mac_layer.h"
 #include "platform/windowless.h"
+#include "race/cinema_scene.h"
 #include "race/course_ahead.h"
 #include "race/custom_paints.h"
 #include "race/exact_setup.h"
@@ -91,10 +95,6 @@ std::string absolute_disc_path(const std::string& path) {
     return std::string(out.begin(), out.end());
 }
 
-void SDLCALL on_dialog(void* user, const char* const* files, int) {
-    auto* app = static_cast<App*>(user);
-    if (files && files[0]) app->set_dialog_result(files[0]);
-}
 
 } // namespace
 
@@ -106,6 +106,7 @@ bool App::init(int argc, char** argv) {
         SDL_CreateDirectory(dir.c_str());
         log_file::open(dir);
     }
+    flight_recorder::record("app", "init %s", GT3R_VERSION);
     if (const char* c = SDL_getenv("GT3R_CRASH_TEST")) platform::crash_test(c); // platform/crash_handlers.h
     // gt3r [disc.iso] [--browse <path in GT3.VOL>] [--screen <name>] [--shot <out.png>]
     // Platforms without a command line (Android) can put one argument per line
@@ -298,6 +299,7 @@ bool App::init(int argc, char** argv) {
         renderer_ = gpu_->renderer2d();
         // ~65 ms each on Mali, up to ~190 ms on a desktop driver without its shader cache: not mid-race
         gpu_->warm_pipelines();
+        prepare_rendering_passes();
         // macOS switches a fullscreen window between direct-to-display and composited now and
         // then, and each switch stalls presentation for up to half a second (measured: 0 frames
         // over 40 ms per minute composited vs up to 13 direct). GT3R_DIRECT=1 for comparisons.
@@ -351,6 +353,14 @@ bool App::init(int argc, char** argv) {
     }
     if (!disc_path.empty()) last_error_ = open_disc(disc_path);
     else open_saved_disc(config_.get("game", "disc").value_or(""));
+    // The game's own file browser, where the system's file window cannot be used (platform/file_window.h): first in a headset,
+    // which shows only the game's pages.
+    platform::set_game_file_browser([this](platform::FileWindowRequest request, platform::FileWindowAnswer answer) {
+        push(make_file_browser_screen(std::move(request), std::move(answer)));
+    });
+#if GT3R_XR
+    platform::set_game_file_browser_first(xr_ != nullptr);
+#endif
     push(disc_ ? make_hub_screen() : make_setup_screen());
     // --host / --join <code>: Online battle over the title menu, the session opened there (app/online_lobby.h).
     const bool launch_online = disc_ && online.kind != LaunchSession::Kind::None && browse.empty() && screen.empty();
@@ -522,6 +532,7 @@ std::string App::open_disc(const std::string& path) {
         apply_language();
         measure_disc_music();
         const DiscInfo& info = disc_->info();
+        flight_recorder::record("disc", "open %s (%s)", info.serial.c_str(), region_key(info.region));
         race::seed_replay_dir(save_folder(), info.key, info.region); // its saves: SaveLibrary, on GT Mode's first use
         config_.set("game", "disc", full);
         platform::save_recent_discs(config_, platform::push_recent_disc(recent_discs(), full));
@@ -846,6 +857,7 @@ void App::reset_dynamic_scale() {
 }
 
 void App::close_disc() {
+    if (disc_) flight_recorder::record("disc", "close");
     if (audio_) {
         audio_->stop_music();
         audio_->forget_disc_music(); // the next disc names its music files its own way
@@ -861,7 +873,7 @@ void App::close_disc() {
 }
 
 void App::show_open_dialog() {
-    if (windowless_) { // (no window of the system's either)
+    if (windowless_ && !platform::game_file_browser_first()) { // (no window of the system's either)
         LOG_INFO("Windowless run: no file dialog");
         return;
     }
@@ -870,13 +882,24 @@ void App::show_open_dialog() {
             if (!path.empty()) set_dialog_result(std::move(path));
         }))
         return;
-    SDL_ShowOpenFileDialog(on_dialog, this, window_, kDiscFilters, SDL_arraysize(kDiscFilters), nullptr, false);
+    platform::FileWindowRequest request;
+    request.kind = platform::FileWindowRequest::Kind::OpenFile;
+    request.extensions = platform::filter_extensions(kDiscFilters, int(SDL_arraysize(kDiscFilters)));
+    request.title = "Choose a disc image";
+    if (const std::vector<std::string> recent = recent_discs(); !recent.empty()) request.browse_start = recent.front();
+    platform::show_file_window(window_, request, kDiscFilters, int(SDL_arraysize(kDiscFilters)), [this](std::string path, std::string) {
+        if (!path.empty()) set_dialog_result(std::move(path));
+    });
 }
 
 void App::set_dialog_result(std::string path) {
     SDL_LockMutex(dialog_mutex_);
     dialog_result_ = std::move(path);
     SDL_UnlockMutex(dialog_mutex_);
+}
+
+void App::prepare_rendering_passes() {
+    if (gpu_ && race::RenderingPasses::load(config_).any()) gpu_->prepare_cinema();
 }
 
 void App::save_config() {
@@ -893,10 +916,7 @@ void App::save_config() {
 }
 
 void App::apply_screen_changes() {
-    for (; pops_ > 0 && !screens_.empty(); --pops_) screens_.pop_back();
-    pops_ = 0;
-    for (auto& s : pending_) screens_.push_back(std::move(s));
-    pending_.clear();
+    gt3r::apply_screen_changes(screens_, pending_, pops_); // (each change a recent event)
 }
 
 SDL_AppResult App::iterate() {
@@ -1092,7 +1112,9 @@ SDL_AppResult App::iterate() {
     // comes back, and the frames that never finish grow the memory by hundreds of MB a second
     // until the system kills us: close with a message instead.
     if (gpu_ && std::strstr(SDL_GetError(), "DEVICE_LOST")) {
+        flight_recorder::record("gpu", "device lost");
         LOG_ERROR("GPU device lost: %s", SDL_GetError());
+        platform::log_recent_events();
         if (!windowless_)
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "GT3 Revisited",
                                      "The graphics driver stopped responding (GPU device lost), so the game has to close.",
@@ -1203,7 +1225,15 @@ void App::idle_cursor(Uint64 now) {
 SDL_AppResult App::event(const SDL_Event& e) {
     if (e.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     // Android may end a backgrounded app without a quit.
-    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND || e.type == SDL_EVENT_TERMINATING) remember_race_scale();
+    if (e.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        flight_recorder::record("app", "background");
+        remember_race_scale();
+    } else if (e.type == SDL_EVENT_TERMINATING) {
+        flight_recorder::record("app", "terminating");
+        remember_race_scale();
+    } else if (e.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        flight_recorder::record("app", "foreground");
+    }
     input_->handle_event(e);
     // Back in front on a computer: the controllers' motors as they should be now (a stop sent while away can be lost).
     if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !platform::is_mobile()) input_->window_focus_gained();
@@ -1693,6 +1723,7 @@ bool App::screen_presence(PresenceText& t) {
 }
 
 void App::shutdown() {
+    flight_recorder::record("app", "shutdown");
     music_.cancel(); // a folder scan's thread reads files through SDL
     discord_status().shutdown(); // clears the Discord status
     remember_race_scale();
