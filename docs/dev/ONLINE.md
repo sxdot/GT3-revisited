@@ -508,6 +508,15 @@ forwards to the game's link (for example `https://example.org/join/gt3r/ABCD-234
 On Android the page should use Chrome's `intent://join/ABCD-2345#Intent;scheme=gt3r;end`
 form, as Chrome opens a custom scheme only from a tap.
 
+## Public lobby list (`src/net/relay_directory.*`)
+
+A lobby hosted through a relay server is listed on the public lobby directory at gtmods.site (UDP 47632; the directory is
+GT4 SpecII Revisited's `server/gt4r-directory`, which GT4-Revisited's fork uses too), and so on gtmods.site's Online Races
+page with its game, track and players. The lobby screen publishes it every few seconds while the host is in the lobby and
+withdraws it when the lobby closes; the race screen keeps it listed during the race with each player's place and lap.
+Every request ends with the game id `gt3r`, so the page names the game and offers a `gt3r://join/<CODE>?server=<relay>`
+link. `GT4R_DIRECTORY_HOST` names another directory. (A sxdot fork change, not upstream.)
+
 ## Pickers (`src/app/online_pickers.cpp`)
 
 Cross on the lobby's Change car row (or its car picture) opens the car page, on the Course row (host) the course

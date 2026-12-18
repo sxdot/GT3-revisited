@@ -919,6 +919,7 @@ private:
     void online_cpu_cars(const sim::exact::ExactRace& race); // host: our CPU cars' states and finishes
     void online_event(App& app, const net::Event& e);
     bool online_update(App& app, double dt);
+    void online_publish(const net::Session& ns); // (screen_race_online.cpp)
     int online_ticks(int n);
     void online_before_step(double dt);
     void online_after_step();

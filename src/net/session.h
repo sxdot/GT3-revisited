@@ -187,6 +187,7 @@ public:
     void set_game_tag(std::optional<GameTag> tag) { tag_ = std::move(tag); }
     // This machine's disc (default: a Gran Turismo 3 release); set it before host / join.
     void set_disc(OnlineDisc d) { disc_ = std::move(d); }
+    const OnlineDisc& disc() const { return disc_; }
     // Tests: play as a game that supports only `caps` (kCap*; 0 = a game from before them).
     void set_caps(u8 caps) { caps_ = caps; }
     bool via_server() const { return server_.valid(); }

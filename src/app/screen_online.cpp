@@ -56,6 +56,7 @@
 #include "base/sha256.h"
 #include "menu/flow/menu_set.h"
 #include "menu/flow/game_hooks.h"
+#include "net/relay_directory.h"
 #include "net/session.h"
 #include "race/exact_setup.h"
 #include "race/paint.h"
@@ -173,9 +174,41 @@ class OnlineScreen : public Screen, public OnlineLobby {
 public:
     OnlineScreen() : script_(read_script()) {}
 
+    ~OnlineScreen() override {
+        if (directory_published_) net::relay_directory().withdraw();
+    }
+
     void update(App& app, double) override {
         if (!init_) init(app);
         lobby_update(app.menu());
+        net::relay_directory().poll();
+        publish_directory();
+    }
+
+    // A lobby hosted through a relay server is listed on the public lobby directory (net/relay_directory.h): gtmods.site's
+    // Online Races page shows it, its game, track and players; it leaves the list when the lobby closes. (The race screen
+    // keeps it listed during the race.)
+    void publish_directory() {
+        net::Session& s = net::online();
+        if (!s.active() || !s.is_host() || !s.via_server() || s.code().empty()) {
+            if (directory_published_) net::relay_directory().withdraw(), directory_published_ = false;
+            return;
+        }
+        net::DirectoryLobby listing;
+        listing.relay = s.server_text();
+        listing.code = s.code();
+        listing.disc = s.disc().id;
+        listing.track = s.course();
+        for (const LobbyCourse& course : courses_)
+            if (course.label == listing.track) { listing.track_name = course.name; break; }
+        for (const net::Player& p : s.players()) {
+            if (net::is_cpu_id(p.id) || p.name.empty()) continue;
+            if (listing.name.empty()) listing.name = p.name; // (the host's first)
+            listing.players.push_back(p.name);
+        }
+        listing.racing = !s.in_lobby();
+        net::relay_directory().publish(std::move(listing));
+        directory_published_ = true;
     }
 
     // The Discord status (app/presence.h): the lobby and its players.
@@ -2190,6 +2223,7 @@ private:
 
     App* app_ = nullptr;
     bool init_ = false;
+    bool directory_published_ = false; // (our lobby is on the public lobby directory)
     std::string core_problem_; // this machine cannot run online races (init)
     std::shared_ptr<const sim::exact::ProgramData> program_; // this disc's program tables (the cars' digests)
     Script script_;

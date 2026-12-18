@@ -4,6 +4,7 @@
 // (Race screen code map: docs/dev/RACE.md.)
 
 #include "app/screen_race_impl.h"
+#include "net/relay_directory.h"
 
 #include "sim/exact/race.h"
 
@@ -270,7 +271,36 @@ bool RaceScreen::online_update(App& app, double dt) {
                      ns.remote(u8(net_.player[i])) ? ns.remote(u8(net_.player[i]))->count : 0u,
                      net_.cars[i].physics() ? "exact shadow" : "dead reckoning", net_.cars[i].last_error());
     }
+    online_publish(ns);
     return true;
+}
+
+// The host's race on the public lobby directory (net/relay_directory.h): racing, with each player's place and lap.
+void RaceScreen::online_publish(const net::Session& ns) {
+    net::relay_directory().poll();
+    if (!ns.is_host() || !ns.via_server() || ns.code().empty() || !field_) return;
+    net::DirectoryLobby listing;
+    listing.relay = ns.server_text();
+    listing.code = ns.code();
+    listing.disc = ns.disc().id;
+    listing.track = ns.course();
+    listing.track_name = course_name_;
+    const std::vector<RaceField::Standing> standings = field_->standings();
+    for (const net::Player& p : ns.players()) {
+        if (net::is_cpu_id(p.id) || p.name.empty()) continue;
+        if (listing.name.empty()) listing.name = p.name; // (the host's first)
+        int place = 0, lap = 0;
+        for (size_t i = 0; i < standings.size(); ++i) {
+            const int car = standings[i].car;
+            const int id = car < 0 ? ns.my_id() : size_t(car) < net_.player.size() ? net_.player[size_t(car)] : -1;
+            if (id == int(p.id)) place = int(i) + 1, lap = standings[i].finished ? standings[i].laps : standings[i].laps + 1;
+        }
+        listing.players.push_back(p.name);
+        listing.positions.push_back(place);
+        listing.laps.push_back(lap);
+    }
+    listing.racing = true;
+    net::relay_directory().publish(std::move(listing));
 }
 
 // Ticks to run this frame: none before the start, then as many as the wall clock since
