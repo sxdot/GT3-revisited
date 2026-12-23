@@ -37,6 +37,10 @@
 //   VersionInfo S -> game  ver latest, ver min_online (0.0.0: none), str release page URL (at
 //              most kMaxReleaseUrl characters, so the reply is never larger than the query)
 //              [, str game id: the query's game tag, when it had one]
+//   SessionQuery * -> S   u64 cookie (not checked: it creates nothing), ver, str code           -> SessionInfo
+//              (a lobby directory asks whether a listed lobby's session is still open: hosts whose
+//              session closed could go on listing it, a lobby nobody can join)
+//   SessionInfo S -> *    str code, u8 open (1: a session with that code is open)
 // Game tag (optional; docs/dev/ONLINE.md "Other games on one relay"): any request may end with
 // str id, ver (another game's id and version) after its own fields, before the padding. The
 // relay then answers and enforces that game's versions instead of its main game's; a request
@@ -85,6 +89,8 @@ enum class Rv : u8 {
     Release = 14,
     VersionQuery = 15,
     VersionInfo = 16,
+    SessionQuery = 17,
+    SessionInfo = 18,
 };
 
 // A Reservation's state.

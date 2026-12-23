@@ -208,6 +208,7 @@ private:
 
     void handle(const Address& from, ByteSpan data, double now);
     void handle_control(const Address& from, Rv type, Reader& r, const GameVersion& game, double now, IpSlot& ip);
+    void session_info(const Address& from, Reader& r);
     void version_info(const Address& from, Reader& r, size_t request_size);
     // The versions a request is held to: its game tag's game (none listed: no versions), else the main game's.
     GameVersions versions_for(const std::optional<GameTag>& tag) const;

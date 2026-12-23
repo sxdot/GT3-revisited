@@ -2058,6 +2058,32 @@ TEST(net_relay_expired_session_restored) {
     CHECK(srv.stats().sessions == 0);
 }
 
+TEST(net_relay_session_query) {
+    // The lobby directory asks whether a listed lobby's session is open: a host whose session closed went on listing it.
+    FakeClock clock;
+    net::RelayServer srv;
+    if (!srv.open(0)) SKIP("no UDP sockets here");
+    RvProbe hs(srv), dir(srv);
+    std::string code = hs.reg(777);
+    CHECK(!code.empty());
+    auto open = [&](const std::string& c) {
+        dir.send(net::Rv::SessionQuery, [&](net::Writer& w) { w.str(c); });
+        CHECK(dir.recv() && dir.type == net::Rv::SessionInfo);
+        CHECK(dir.body.str() == c);
+        const int o = dir.body.u8_();
+        CHECK(dir.keep.size() < dir.sent); // never more than it was sent
+        return o;
+    };
+    const u64 challenges = srv.stats().challenges;
+    CHECK(open(code) == 1);
+    CHECK(open("ZZZZZZZZ") == 0);
+    CHECK(srv.stats().challenges == challenges); // no cookie needed
+    hs.send(net::Rv::Unregister, [&](net::Writer& w) { w.str(code), net::put_u64(w, 777); });
+    hs.recv(200);
+    CHECK(srv.stats().sessions == 0);
+    CHECK(open(code) == 0);
+}
+
 TEST(net_relay_cookie_rollover) {
     // Cookies go stale every window: the game answers each Challenge and resends (register,
     // lookup, binds, keepalives) without the player noticing.

@@ -277,6 +277,7 @@ void RelayServer::handle(const Address& from, ByteSpan data, double now) {
     if (data.size() < kMinRequest || !rv_parse(data, type, r)) return;
     // Creates nothing and answers with less than it was sent (no cookie needed).
     if (type == Rv::VersionQuery) return version_info(from, r, data.size());
+    if (type == Rv::SessionQuery) return session_info(from, r);
     if (type != Rv::Register && type != Rv::Keepalive && type != Rv::Lookup && type != Rv::Bind &&
         type != Rv::Unregister && type != Rv::Reserve && type != Rv::Release)
         return; // replies (or unknown types) sent to us: silence
@@ -299,6 +300,19 @@ RelayServer::GameVersions RelayServer::versions_for(const std::optional<GameTag>
     if (!tag) return versions_.main();
     auto it = versions_.games.find(tag->id);
     return it != versions_.games.end() ? it->second : GameVersions{};
+}
+
+// Whether a session is open, for a lobby directory (it hides listings whose session closed). The request was at least
+// kMinRequest bytes; the answer is far smaller. Codes are 8 random characters, so this finds nothing a guess could not.
+void RelayServer::session_info(const Address& from, Reader& r) {
+    get_u64(r);     // cookie (not checked)
+    get_version(r); // the asker's (not kept)
+    std::string code = r.str();
+    if (!r.ok() || code.empty() || code.size() > 16) return;
+    Writer w = rv_begin(Rv::SessionInfo);
+    w.str(code);
+    w.u8_(sessions_.count(code) ? 1 : 0);
+    send(from, w);
 }
 
 void RelayServer::version_info(const Address& from, Reader& r, size_t request_size) {
